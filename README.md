@@ -99,7 +99,11 @@ classifies as `equal`, not `mirrored` (it is not symmetric).
 - Noise reads `periodic` (all steps are big). A seamed normal map (shifted 7 px) also read `periodic`.
 - A smooth 64 px periodic tile came out near the cutoff because the floor of 2.0 dominates.
 - Brick or checker tiles with a hard edge on the join may read `none` though they tile.
-- Alpha is dropped (RGB only). Real textures were not tried.
+- Alpha is dropped (RGB only). Real textures were barely tried (two photos, see the next point).
+- The verdict describes the edge pixels only. It does not say the image is a tile: a 1024 px photograph that is
+  not a tile read `periodic` and got the seamcheck suggestion, and a 32 px JPEG read `periodic` with the
+  near-cutoff note. Look at the image.
+- This repo does not include seamcheck. It is a separate tool, named seamcheck.
 
 ## Tests and skipped tests
 

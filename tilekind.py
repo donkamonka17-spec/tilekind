@@ -8,7 +8,7 @@ Kinds (decided per axis, then combined; rules are in README.md):
     periodic   first and last line differ, but the step across the wrap is
                no bigger than a typical step inside the tile
     none       none of the above: a seam is likely
-Exit 0 on a verdict (any kind), 2 if the file cannot be read, is not a regular file, or is over 2048 px a side.
+Exit 0 on a verdict (any kind), 2 if the file cannot be read (or is not one of the formats above), is not a regular file, or is over 2048 px a side.
 """
 import argparse
 import json
@@ -102,8 +102,38 @@ def axis_kind(lines):
     return ("periodic" if wrap <= limit else "none"), info
 
 
+FORMATS = ["PNG", "JPEG", "BMP", "GIF", "TIFF", "WEBP"]   # the only formats Image.open may try
+
+
+def to_8bit(img):
+    """Reduce 16-bit and wider gray modes to 8-bit before the RGB convert, which would
+    clip every value above 255. I;16 variants: round(v * 255 / 65535). I and F: values
+    already 0..255 (I only) are kept; anything else is stretched from its own min..max
+    onto 0..255 (a constant image becomes 0). Other modes are returned unchanged."""
+    from PIL import Image
+    mode = img.mode
+    flat = getattr(img, "get_flattened_data", None) or img.getdata   # getdata is deprecated in new Pillow
+    if mode.startswith("I;16"):
+        # for a 16-bit value v, (v + 128) // 257 is round(v / 257) = round(v * 255 / 65535)
+        data = [(v + 128) // 257 for v in flat()]
+    elif mode in ("I", "F"):
+        data = list(flat())
+        lo, hi = min(data), max(data)
+        if mode == "I" and lo >= 0 and hi <= 255:
+            pass
+        elif hi == lo:
+            data = [0] * len(data)
+        else:
+            data = [int(round((v - lo) * 255.0 / (hi - lo))) for v in data]
+    else:
+        return img
+    out = Image.new("L", img.size)
+    out.putdata(data)
+    return out
+
+
 def classify(img):
-    img = img.convert("RGB")
+    img = to_8bit(img).convert("RGB")
     w, h = img.size
     if min(w, h) < MIN_SIDE:
         return {"kind": "unknown", "reason": "smaller than %d pixels on a side" % MIN_SIDE,
@@ -146,14 +176,21 @@ def main(argv=None):
         say("tilekind: cannot read %s as an image (not a regular file)" % name(a.file), sys.stderr)
         return 2
     try:
-        from PIL import Image
-        with Image.open(a.file) as im:
+        from PIL import Image, UnidentifiedImageError
+    except ImportError:
+        print("tilekind: Pillow is required (python3 -m pip install Pillow)", file=sys.stderr)
+        return 2
+    try:
+        with Image.open(a.file, formats=FORMATS) as im:
             if max(im.size) > MAX_SIDE:
                 print("tilekind: image is %dx%d, larger than %d pixels on a side"
                       % (im.size[0], im.size[1], MAX_SIDE), file=sys.stderr)
                 return 2
             im.load()
             res = classify(im)
+    except UnidentifiedImageError:
+        say("tilekind: cannot read %s: UnidentifiedImageError (only PNG, JPEG, BMP, GIF, TIFF and WEBP are read)" % name(a.file), sys.stderr)
+        return 2
     except Exception as e:  # unreadable or not an image
         say("tilekind: cannot read %s: %s" % (name(a.file), type(e).__name__), sys.stderr)
         return 2

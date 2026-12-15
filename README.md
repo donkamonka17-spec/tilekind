@@ -14,7 +14,15 @@ One file, `tilekind.py`; Python 3 and Pillow. MIT licence.
 
     python3 tilekind.py TILE.png [--json]
 
-`TILE.png` stands for your own image file. Run every command in this README from the root of the clone.
+`TILE.png` stands for your own image file. Only PNG, JPEG, BMP, GIF, TIFF and WEBP files are read
+(chosen by file content, not by name); any other format, such as EPS, is refused with one line and exit 2,
+and is never handed to an external converter. One file at a time: a directory is not looked into (it
+ends as `cannot read DIR: IsADirectoryError`, exit 2), and stdin is not supported (`-` is taken as a file name).
+An animated GIF, or any file with several frames, is judged on its first frame only. 16-bit gray images
+(PNG) are scaled to 8-bit (value x 255 / 65535) before the comparison, so differences smaller than 1/256 of the
+range are not seen; modes I and F (reachable through TIFF) are kept if already 0 to 255, else stretched from their own
+minimum and maximum onto 0 to 255 (a constant one reads as uniform). Because the stretch uses the image's own minimum and maximum, a single extreme outlier pixel can flatten the rest to near zero and hide a seam (measured: one 100000 pixel in an otherwise normal I image turned a `mixed` verdict into `equal`). If Pillow is missing the message is
+`tilekind: Pillow is required (python3 -m pip install Pillow)`, exit 2. Run every command in this README from the root of the clone.
 
 Exit 0 whenever it gives a verdict (including `unknown`), 2 if the file cannot be read, is not a regular file (a FIFO or device is refused with one line),
 or is more than 2048 pixels on a side (refused with one line; a 2000 px square would use about 400 MB).
@@ -37,6 +45,9 @@ Make four synthetic 64 px tiles, then classify them (output below is from a real
 
     $ python3 tilekind.py ex/mirrored.png --json
     {"detail": {"left_right": {}, "top_bottom": {}}, "kind": "mirrored", "left_right": "mirrored", "near_cutoff": false, "size": [64, 64], "suggested": ["seamcheck.py TILE.png --exact"], "top_bottom": "mirrored"}
+
+A side under 8 pixels gives a shorter JSON object: only `kind` (`unknown`), `reason`, `size` and `suggested` (an empty list); the other keys
+(`left_right`, `top_bottom`, `detail`, `near_cutoff`) are absent, so check `kind` first.
 
 A missing file prints `tilekind: cannot read ex/nope.png: FileNotFoundError` and exits 2.
 
@@ -118,7 +129,7 @@ classifies as `equal`, not `mirrored` (it is not symmetric).
 - Noise reads `periodic` (all steps are big). A seamed normal map (shifted 7 px) also read `periodic`.
 - A smooth 64 px periodic tile came out near the cutoff because the floor of 2.0 dominates.
 - Brick or checker tiles with a hard edge on the join may read `none` though they tile.
-- Alpha is dropped (RGB only). Real textures were barely tried (two photos, see the next point).
+- Alpha is dropped (RGB only). 16-bit gray is reduced to 8-bit (see Usage). Real textures were barely tried (two photos, see the next point).
 - The verdict describes the edge pixels only. It does not say the image is a tile: a 1024 px photograph that is
   not a tile read `periodic` and got the seamcheck suggestion, and a 32 px JPEG read `periodic` with the
   near-cutoff note. Look at the image.
@@ -128,7 +139,7 @@ classifies as `equal`, not `mirrored` (it is not symmetric).
 
     python3 -m unittest discover -s tests
 
-25 tests. Without any environment variables 21 run and 4 are skipped (OK, skipped=4). The skips are the
+33 tests. Without any environment variables 29 run and 4 are skipped (OK, skipped=4). The skips are the
 tests that run the other tools, which are not bundled:
 
 - `SeamcheckFlags` (3 tests: `test_suggested_flags_give_tiles`, `test_exact_is_wrong_for_periodic`,
@@ -136,5 +147,5 @@ tests that run the other tools, which are not bundled:
 - `NormcheckFlags` (1 test: `test_tiling_ok_on_loomwork_normals_but_misses_a_shifted_one`) is skipped unless both
   `TILEKIND_NORMCHECK` (path of `normcheck.py`) and `TILEKIND_LOOMWORK` (path of `loomwork.py`) are set.
 
-The CI workflow sets none of these, so CI runs 21 tests and skips these 4. The skipped tests were run once by hand with
-all three variables pointing at local copies of seamcheck, normcheck and loomwork: all 15 tests the file held then passed (it holds 25 now). That run has not been repeated since, by hand or by CI.
+The CI workflow sets none of these, so CI runs 29 tests and skips these 4. The skipped tests were run once by hand with
+all three variables pointing at local copies of seamcheck, normcheck and loomwork: all 15 tests the file held then passed (it holds 33 now). That run has not been repeated since, by hand or by CI.

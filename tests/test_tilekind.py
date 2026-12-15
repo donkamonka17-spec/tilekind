@@ -97,6 +97,101 @@ class Kinds(unittest.TestCase):
         self.assertIn("suggest: none", r.stdout)
 
 
+class Depth(unittest.TestCase):
+    """16-bit gray, modes I and F, format restriction, missing Pillow, multi-frame."""
+
+    def setUp(self):
+        self._t = tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR"))
+        self.d = self._t.name
+        self.addCleanup(self._t.cleanup)
+
+    def cli(self, *args, hide_pil=False):
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        if hide_pil:
+            os.mkdir(os.path.join(self.d, "stub"))
+            os.mkdir(os.path.join(self.d, "stub", "PIL"))
+            with open(os.path.join(self.d, "stub", "PIL", "__init__.py"), "w") as f:
+                f.write("raise ImportError('stub')\n")
+            env["PYTHONPATH"] = os.path.join(self.d, "stub")
+        r = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "tilekind.py")] + list(args),
+                           capture_output=True, text=True, env=env, timeout=30)
+        return r.returncode, r.stdout, r.stderr
+
+    def ramp(self, mode, scale):
+        """16 columns; value = 1000-ish ramp for x < 15, last column equal to the first."""
+        im = Image.new(mode, (16, 16))
+        im.putdata([(1 + 3 * min(x, 14) if x < 15 else 1) * scale for y in range(16) for x in range(16)])
+        return im
+
+    def test_16bit_ramp_is_not_uniform_and_matches_8bit(self):
+        im8 = self.ramp("L", 1)
+        im16 = self.ramp("I;16", 257)
+        r8 = t.classify(im8)
+        r16 = t.classify(im16)
+        self.assertNotEqual(r16["left_right"], "uniform")
+        self.assertEqual(r16["kind"], r8["kind"])
+        self.assertEqual(r16["left_right"], r8["left_right"])
+        self.assertEqual(r16["detail"], r8["detail"])
+        f = os.path.join(self.d, "r16.png")
+        im16.save(f)
+        rc, out, err = self.cli(f)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("uniform", out.split("(")[0])
+        self.assertIn("left/right equal", out)
+
+    def test_16bit_high_values_not_clipped(self):
+        im = Image.new("I;16", (16, 16))
+        im.putdata([40000 + 100 * min(x, 14) if x < 15 else 40000 for y in range(16) for x in range(16)])
+        self.assertEqual(t.classify(im)["left_right"], "equal")
+
+    def test_modes_i_and_f(self):
+        for mode, vals in (("I", lambda x: 1000 + 3000 * x), ("F", lambda x: 0.5 + 0.1 * x)):
+            im = Image.new(mode, (16, 16))
+            im.putdata([vals(x) if x < 15 else vals(0) for y in range(16) for x in range(16)])
+            self.assertEqual(t.classify(im)["left_right"], "equal", mode)
+        flat = Image.new("F", (16, 16), 3.5)
+        self.assertEqual(t.classify(flat)["kind"], "uniform")
+
+    def test_eps_refused_without_converter(self):
+        f = os.path.join(self.d, "t.eps")
+        with open(f, "w") as fh:
+            fh.write("%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 16 16\n0 0 16 16 rectfill\nshowpage\n")
+        rc, out, err = self.cli(f)
+        self.assertEqual(rc, 2)
+        self.assertEqual(len(err.strip().splitlines()), 1)
+        self.assertIn("only PNG, JPEG, BMP, GIF, TIFF and WEBP", err)
+
+    def test_allowed_formats_still_read(self):
+        im = g.build(16, 16, 16)
+        for fmt, ext in (("PNG", "png"), ("BMP", "bmp"), ("GIF", "gif"), ("TIFF", "tif"),
+                         ("JPEG", "jpg"), ("WEBP", "webp")):
+            f = os.path.join(self.d, "a." + ext)
+            im.save(f, fmt)
+            rc, out, err = self.cli(f)
+            self.assertEqual(rc, 0, (fmt, err))
+
+    def test_missing_pillow_message(self):
+        rc, out, err = self.cli("whatever.png", hide_pil=True)
+        self.assertEqual(rc, 2)
+        self.assertEqual(err.strip(), "tilekind: Pillow is required (python3 -m pip install Pillow)")
+
+    def test_animated_gif_is_first_frame(self):
+        a = g.build(16, 16, 16)
+        b = Image.new("RGB", (16, 16), (0, 0, 0))
+        f = os.path.join(self.d, "anim.gif")
+        a.save(f, save_all=True, append_images=[b])
+        rc, out, err = self.cli(f)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("uniform", out.split("(")[0])
+
+    def test_unknown_json_shape(self):
+        f = os.path.join(self.d, "tiny.png")
+        Image.new("RGB", (4, 4)).save(f)
+        rc, out, err = self.cli(f, "--json")
+        import json
+        self.assertEqual(sorted(json.loads(out)), ["kind", "reason", "size", "suggested"])
+
+
 class SeamcheckFlags(unittest.TestCase):
     """The suggestions in SUGGEST were checked by these runs (exit code 0 = TILES)."""
 

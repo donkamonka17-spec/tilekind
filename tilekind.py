@@ -15,12 +15,53 @@ import json
 import os
 import stat
 import sys
+import unicodedata
 
 MAX_SIDE = 2048   # larger images are refused (memory: a tuple per line)
 MIN_SIDE = 8      # below this the rules do not mean much
 RATIO = 2.0       # wrap step <= max(FLOOR, RATIO * mean interior step) -> periodic
 FLOOR = 2.0
 NEAR_LO, NEAR_HI = 0.75, 1.25   # wrap/limit band reported as "near the cutoff"
+
+
+_ESC_CATS = ("Cc", "Cf", "Zl", "Zp", "Cs")
+
+
+def esc(text):
+    """text with every Cc, Cf, Zl, Zp character and every lone surrogate written as a
+    backslash escape (\\x1b, \\u2028, \\udc80), so printed text cannot move the cursor,
+    start a new line or hide anything. Other characters (letters, spaces, NBSP) are kept."""
+    out = []
+    for c in str(text):
+        if unicodedata.category(c) in _ESC_CATS:
+            n = ord(c)
+            out.append("\\x%02x" % n if n < 0x100 else "\\u%04x" % n if n < 0x10000 else "\\U%08x" % n)
+        else:
+            out.append(c)
+    return "".join(out)
+
+
+def name(text):
+    """esc() for a name or path; if the result would read as a workflow command at a
+    line start (after leading whitespace, '::' or '##['), it gets a './' prefix."""
+    t = esc(text)
+    return "./" + t if t.lstrip().startswith(("::", "##[")) else t
+
+
+def say(msg, file):
+    """Print one line made of fixed text plus escaped parts. As a last guard, a line that
+    would begin (after leading whitespace) with '::' or '##[' gets a fixed label."""
+    if msg.lstrip().startswith(("::", "##[")):
+        msg = "tilekind: text " + msg
+    print(msg, file=file)
+
+
+class _Parser(argparse.ArgumentParser):
+    """usage errors go through esc(); argparse echoes unknown arguments raw otherwise."""
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(2, "%s: error: %s\n" % (self.prog, esc(message)))
 
 
 def _lines(img, axis):
@@ -93,7 +134,7 @@ SUGGEST = {
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="classify a tile's edge convention")
+    ap = _Parser(prog=name(os.path.basename(sys.argv[0]) or "tilekind.py"), description="classify a tile's edge convention")
     ap.add_argument("file")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
@@ -102,7 +143,7 @@ def main(argv=None):
     except OSError:
         st = None  # missing or unreadable: the normal open reports it
     if st is not None and not stat.S_ISREG(st.st_mode) and not stat.S_ISDIR(st.st_mode):
-        print("tilekind: cannot read %s as an image (not a regular file)" % a.file, file=sys.stderr)
+        say("tilekind: cannot read %s as an image (not a regular file)" % name(a.file), sys.stderr)
         return 2
     try:
         from PIL import Image
@@ -114,7 +155,7 @@ def main(argv=None):
             im.load()
             res = classify(im)
     except Exception as e:  # unreadable or not an image
-        print("tilekind: cannot read %s: %s" % (a.file, type(e).__name__), file=sys.stderr)
+        say("tilekind: cannot read %s: %s" % (name(a.file), type(e).__name__), sys.stderr)
         return 2
     sug = SUGGEST.get(res["kind"], [])
     if a.json:

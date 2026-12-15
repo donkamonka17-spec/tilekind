@@ -34,6 +34,19 @@ Make four synthetic 64 px tiles, then classify them (output below is from a real
 
 A missing file prints `tilekind: cannot read ex/nope.png: FileNotFoundError` and exits 2.
 
+## What is escaped in printed text
+
+Every file name, path or argument tilekind prints (the two "cannot read" messages, and what argparse
+echoes in a usage error, and the program name taken from argv[0]) is written with a backslash escape
+for each character in the Unicode categories Cc (controls: LF, CR, ESC, TAB, VT, FF, NEL, DEL and so on),
+Cf (format: RLO, ZWSP, BOM and so on), Zl (line separator), Zp (paragraph separator) and for lone
+surrogates (what an invalid byte in a name becomes), for example `\x0a`, `\u2028`, `\udcff`.
+Nothing else is changed: letters, ordinary spaces and NBSP print as they are. If an escaped name
+would still begin (after leading whitespace, including NBSP) with `::` or `##[`, it is printed with a
+`./` prefix. A last check puts the fixed label `tilekind: text ` in front of any such line.
+Not covered: the JSON output holds no names; Pillow's own warnings are not rewritten; other unprintable
+categories (Co private use, Cn unassigned) are printed as they are.
+
 ## Why
 
 `seamcheck --exact` wants identical first and last lines, the default wants a smooth wrap, and
@@ -109,7 +122,7 @@ classifies as `equal`, not `mirrored` (it is not symmetric).
 
     python3 -m unittest discover -s tests
 
-15 tests. Without any environment variables 11 run and 4 are skipped (OK, skipped=4). The skips are the
+25 tests. Without any environment variables 21 run and 4 are skipped (OK, skipped=4). The skips are the
 tests that run the other tools, which are not bundled:
 
 - `SeamcheckFlags` (3 tests: `test_suggested_flags_give_tiles`, `test_exact_is_wrong_for_periodic`,
@@ -117,5 +130,5 @@ tests that run the other tools, which are not bundled:
 - `NormcheckFlags` (1 test: `test_tiling_ok_on_loomwork_normals_but_misses_a_shifted_one`) is skipped unless both
   `TILEKIND_NORMCHECK` (path of `normcheck.py`) and `TILEKIND_LOOMWORK` (path of `loomwork.py`) are set.
 
-The CI workflow sets none of these, so CI runs 11 tests and skips these 4. The skipped tests were run once by hand with
-all three variables pointing at local copies of seamcheck, normcheck and loomwork: all 15 passed. That run is not repeated by CI.
+The CI workflow sets none of these, so CI runs 21 tests and skips these 4. The skipped tests were run once by hand with
+all three variables pointing at local copies of seamcheck, normcheck and loomwork: all 15 tests then in the file passed. That run is not repeated by CI.

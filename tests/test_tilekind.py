@@ -2,6 +2,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -151,6 +152,117 @@ class NormcheckFlags(unittest.TestCase):
             rc, out = nc("shift.png")
             # known limit: normcheck --tiling also says ok here, so it is not suggested
             self.assertEqual(rc, 0, out)
+
+
+class Injection(unittest.TestCase):
+    """Printed names and argparse echoes are escaped; no line starts with a workflow command."""
+    BAD = ["\x1b", "\u2028", "\u2029", "\x85", "\u202e", "\u200b", "\x0b", "\x0c", "\r", "\x7f", "\ufeff"]
+
+    def run_args(self, *args, prog=None):
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        cmd = [sys.executable, "-B", os.path.join(ROOT, "tilekind.py")] + list(args)
+        r = subprocess.run(cmd, capture_output=True, env=env, timeout=20, cwd=self.d)
+        return r.returncode, r.stdout.decode("utf-8", "surrogateescape"), r.stderr.decode("utf-8", "surrogateescape")
+
+    def setUp(self):
+        self._t = tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR"))
+        self.d = self._t.name
+
+    def tearDown(self):
+        self._t.cleanup()
+
+    def check(self, text):
+        for line in text.splitlines():
+            self.assertFalse(line.lstrip().startswith(("::", "##[")), repr(line))
+        for c in text:
+            if c == "\n":
+                continue
+            self.assertNotIn(unicodedata.category(c), ("Cc", "Cf", "Zl", "Zp", "Cs"), repr(c))
+        # splitlines splits on more than LF: the lines must be the same as an LF split
+        self.assertEqual(len(text.splitlines()), len(text.split("\n")) - (1 if text.endswith("\n") else 0))
+
+    def test_lf_forged_command_missing_file(self):
+        rc, out, err = self.run_args("no\n::error::x.png")
+        self.assertEqual(rc, 2)
+        self.check(err)
+        self.assertEqual(len(err.splitlines()), 1)
+        self.assertIn("no\\x0a::error::x.png", err)
+
+    def test_each_odd_character_in_a_missing_name(self):
+        for c in self.BAD:
+            rc, out, err = self.run_args("a" + c + "::error::b")
+            self.assertEqual(rc, 2, repr(c))
+            self.check(out + err)
+            self.assertEqual(len(err.splitlines()), 1, repr(c))
+
+    def test_nbsp_before_prefix_in_name_and_argparse(self):
+        rc, out, err = self.run_args("\u00a0::error::x")
+        self.check(err)
+        self.assertIn("./", err)
+        rc, out, err = self.run_args("x.png", "\u00a0::error::x")
+        self.assertEqual(rc, 2)
+        self.check(err)
+
+    def test_leading_prefix_gets_dot_slash(self):
+        for n in ("::error::x", "##[error]x", "  ::warning::x"):
+            rc, out, err = self.run_args(n)
+            self.check(err)
+            self.assertIn("cannot read ./" + n, err)
+
+    def test_non_image_file_and_directory(self):
+        for c in ("\n", "\x1b", "\u2028", "\x85", "\u202e"):
+            nm = "f" + c + "::error::x"
+            with open(os.path.join(self.d, nm), "w") as f:
+                f.write("not an image")
+            rc, out, err = self.run_args(nm)
+            self.assertEqual(rc, 2)
+            self.check(err)
+            self.assertIn("UnidentifiedImageError", err)
+            dn = "d" + c + "::error::x"
+            os.mkdir(os.path.join(self.d, dn))
+            rc, out, err = self.run_args(dn)
+            self.check(err)
+            self.assertEqual(len(err.splitlines()), 1)
+
+    def test_fifo_name_escaped(self):
+        nm = "p\n::error::x"
+        os.mkfifo(os.path.join(self.d, nm))
+        rc, out, err = self.run_args(nm)
+        self.assertEqual(rc, 2)
+        self.assertIn("not a regular file", err)
+        self.check(err)
+
+    def test_invalid_bytes_in_name(self):
+        raw = b"bad\xff\xfe::x"
+        nm = os.fsdecode(raw)
+        rc, out, err = self.run_args(nm)
+        self.assertEqual(rc, 2)
+        self.check(err)
+        self.assertIn("\\udcff", err)
+
+    def test_argparse_echoes(self):
+        for c in ("\n", "\x1b", "\u2028", "\x85", "\u202e", "\u00a0"):
+            for extra in ("--bogus" + c + "::error::x", "--json=" + c + "::x", "--jsn" + c + "##[error]x"):
+                rc, out, err = self.run_args("x.png", extra)
+                self.assertEqual(rc, 2, repr(extra))
+                self.check(out + err)
+        rc, out, err = self.run_args("x.png", "--bogus\n::error::x")
+        self.assertIn("--bogus\\x0a::error::x", err)
+
+    def test_argv0_escaped(self):
+        code = ("import sys; sys.argv[0] = '\\n::error::p\\x1b'; sys.path.insert(0, %r); "
+                "import tilekind; sys.exit(tilekind.main(['--nope']))" % ROOT)
+        r = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, timeout=20,
+                           env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+        err = r.stderr.decode("utf-8", "surrogateescape")
+        self.assertEqual(r.returncode, 2)
+        self.check(err)
+        self.assertIn("\\x0a::error::p\\x1b", err)
+
+    def test_esc_unit(self):
+        self.assertEqual(t.esc("a\u2028b\udc80c\u00a0d\U000e0001"), "a\\u2028b\\udc80c\u00a0d\\U000e0001")
+        self.assertEqual(t.name("::a"), "./::a")
+        self.assertEqual(t.name("a::"), "a::")
 
 
 if __name__ == "__main__":

@@ -5,6 +5,8 @@ One file, `tilekind.py`; Python 3 and Pillow. MIT licence.
 
 ## Install
 
+    python3 -c "import PIL"
+    # if that prints nothing, Pillow is already there: skip the next line
     python3 -m pip install Pillow
     # then copy tilekind.py anywhere; there is nothing else to install
 
@@ -12,10 +14,14 @@ One file, `tilekind.py`; Python 3 and Pillow. MIT licence.
 
     python3 tilekind.py TILE.png [--json]
 
+`TILE.png` stands for your own image file. Run every command in this README from the root of the clone.
+
 Exit 0 whenever it gives a verdict (including `unknown`), 2 if the file cannot be read, is not a regular file (a FIFO or device is refused with one line),
 or is more than 2048 pixels on a side (refused with one line; a 2000 px square would use about 400 MB).
 
 ## Examples
+
+The `suggest:` lines name `seamcheck.py`, a separate tool that is not in this repo; `TILE.png` there is again a placeholder.
 
 Make four synthetic 64 px tiles, then classify them (output below is from a real run):
 
@@ -131,4 +137,4 @@ tests that run the other tools, which are not bundled:
   `TILEKIND_NORMCHECK` (path of `normcheck.py`) and `TILEKIND_LOOMWORK` (path of `loomwork.py`) are set.
 
 The CI workflow sets none of these, so CI runs 21 tests and skips these 4. The skipped tests were run once by hand with
-all three variables pointing at local copies of seamcheck, normcheck and loomwork: all 15 tests then in the file passed. That run is not repeated by CI.
+all three variables pointing at local copies of seamcheck, normcheck and loomwork: all 15 tests the file held then passed (it holds 25 now). That run has not been repeated since, by hand or by CI.
